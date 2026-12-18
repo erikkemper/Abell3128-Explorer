@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Abell 3128 in depth</title>
+<meta name="claude:search" content="An interactive 3D view of the Nancy Grace Roman Space Telescope image of galaxy cluster Abell 3128. Drag to tilt the picture and see foreground stars, cluster galaxies and background galaxies separate by their measured distances. Hover any object for its name, redshift and distance. A depth-parallax space image explorer.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#020205;--ink:#ecebf5;--dim:#a6a3bd;--ice:#9fd0ff;--pink:#f3a6c8;--peach:#ffc79a;--panel:rgba(10,10,20,.78)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;overflow:hidden}
+canvas{display:block;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+h1{font:600 clamp(22px,3vw,34px)/1.05 Sora,Inter,sans-serif;margin:0 0 6px}
+header{position:fixed;left:16px;top:14px;max-width:min(560px,calc(100% - 32px));pointer-events:none;text-shadow:0 1px 6px #000}
+header p{margin:0;color:var(--dim);font-size:14px}
+#panel{position:fixed;right:12px;top:12px;width:min(310px,calc(100% - 24px));background:var(--panel);backdrop-filter:blur(8px);border:1px solid #ffffff1a;border-radius:12px;padding:12px 14px;max-height:calc(100% - 24px);overflow:auto}
+#panel summary{font:600 15px Sora,sans-serif;cursor:pointer;min-height:28px;list-style:none}
+#panel summary::after{content:" ▾";color:var(--dim)}
+#panel details:not([open]) summary::after{content:" ▸"}
+label{display:flex;align-items:center;gap:8px;min-height:34px;font-size:14px;cursor:pointer}
+input[type=range]{width:100%;accent-color:var(--ice);height:28px}
+input[type=checkbox]{width:18px;height:18px;accent-color:var(--ice)}
+select,button{font:inherit;font-size:15px;background:#1b1b2c;color:var(--ink);border:1px solid #ffffff2a;border-radius:8px;padding:8px 10px;min-height:40px}
+button{cursor:pointer}button:hover,select:hover{border-color:var(--ice)}
+:focus-visible{outline:2px solid var(--ice);outline-offset:2px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0}
+.sw{display:inline-block;width:10px;height:10px;border-radius:50%;flex:none}
+.small{font-size:13px;color:var(--dim);margin:6px 0}
+#tip{position:fixed;pointer-events:none;background:rgba(8,8,16,.92);border:1px solid #ffffff2a;border-radius:10px;padding:8px 10px;font-size:13px;max-width:290px;display:none;z-index:5}
+#tip b{font:600 14px Sora,sans-serif;display:block;margin-bottom:2px;overflow-wrap:anywhere}
+.est{color:var(--peach)}.mea{color:#9ff0c4}
+#load{position:fixed;inset:0;display:grid;place-items:center;background:var(--bg);z-index:9;font-size:15px;color:var(--dim)}
+#load div{width:min(320px,80vw)}#bar{height:4px;background:#ffffff1a;border-radius:2px;margin-top:10px}#bar i{display:block;height:100%;width:0;background:var(--ice);border-radius:2px}
+#scale{position:fixed;left:16px;bottom:14px;font-size:13px;color:var(--dim);max-width:min(520px,calc(100% - 32px));text-shadow:0 1px 4px #000}
+#fps{position:fixed;right:14px;bottom:10px;font-size:12px;color:var(--dim)}
+@media(max-width:640px){#panel{top:auto;bottom:12px;max-height:55%}#scale{display:none}header p{display:none}}
+</style>
+</head>
+<body>
+<div id="load"><div>Loading the Roman image and catalog… <span id="lp">0 MB</span><div id="bar"><i></i></div></div></div>
+<header>
+<h1>Abell 3128, pulled apart by distance</h1>
+<p>Roman Space Telescope image. Every object with a measured distance has been lifted out and placed at its real relative depth. Drag to tilt, scroll or pinch to zoom.</p>
+</header>
+<div id="panel"><details open><summary>View controls</summary>
+<label for="depth">Depth exaggeration</label>
+<input id="depth" type="range" min="0" max="3" step="0.05" value="1">
+<label><input id="sway" type="checkbox" checked> Gentle auto-sway</label>
+<label><input id="mark" type="checkbox"> Ring objects with estimated distances</label>
+<label><input id="lStar" type="checkbox" checked><span class="sw" style="background:var(--ice)"></span> Milky Way stars (Gaia)</label>
+<label><input id="lFg" type="checkbox" checked><span class="sw" style="background:#9ff0c4"></span> Foreground galaxies</label>
+<label><input id="lCl" type="checkbox" checked><span class="sw" style="background:var(--pink)"></span> Cluster members</label>
+<label><input id="lBg" type="checkbox" checked><span class="sw" style="background:var(--peach)"></span> Background galaxies (with redshift)</label>
+<label><input id="lBase" type="checkbox" checked><span class="sw" style="background:#666"></span> Everything else (no distance)</label>
+<label for="res" style="min-height:24px">Image resolution</label>
+<div class="row"><select id="res"></select><button id="reset" type="button">Reset view</button></div>
+<p class="small" id="stats"></p>
+<p class="small">Depth is on a compressed log scale: the stars are thousands of light-years away, the cluster about 830 million light-years (light-travel time). The gap between them is shrunk to fit. Objects without a measured distance stay on the back plane, which assumes a typical background redshift of 0.5. Many of these are faint cluster dwarfs.</p>
+<p class="small">Data: NASA/STScI Roman image; galaxy redshifts from NED; star distances from Gaia DR3 parallaxes and Bailer-Jones et al. (2021).</p>
+</details></div>
+<div id="tip"></div>
+<div id="scale">Front to back: Milky Way stars, then foreground galaxies, then Abell 3128 (z≈0.06), then background galaxies.</div>
+<div id="fps"></div>
+<script src="three.min.js"></script>
+<script>
+{
+const SETS=[{id:'low',label:'Low (1,900 px)',path:'low/',tex:2974},{id:'med',label:'Medium (3,900 px)',path:'med/',tex:5729}];
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const MAXT=(()=>{try{const g=document.createElement('canvas').getContext('webgl2')||document.createElement('canvas').getContext('webgl');return g.getParameter(g.MAX_TEXTURE_SIZE)}catch(e){return 4096}})();
+SETS.forEach(s=>{const o=document.createElement('option');o.value=s.id;o.textContent=s.label+(s.tex>MAXT?' (too large for this device)':'');o.disabled=s.tex>MAXT;$('res').appendChild(o)});
+let setId=(()=>{try{return localStorage.getItem('a3128res')}catch(e){return null}})();
+if(!SETS.find(s=>s.id===setId&&s.tex<=MAXT))setId=SETS[0].id;$('res').value=setId;
+
+// ---------- loading with byte progress
+let got=0;
+async function fetchBytes(url){
+  const r=await fetch(url);if(!r.ok)throw new Error(url+' '+r.status);
+  const rd=r.body.getReader();const parts=[];
+  for(;;){const {done,value}=await rd.read();if(done)break;parts.push(value);got+=value.length;
+    $('lp').textContent=(got/1048576).toFixed(1)+' MB';$('bar').firstChild.style.width=Math.min(95,got/1e5)+'%';}
+  return new Blob(parts);
+}
+async function loadTex(url){
+  const b=await fetchBytes(url);const bmp=await createImageBitmap(b,{imageOrientation:'flipY'});
+  const t=new THREE.Texture(bmp);t.flipY=false;t.generateMipmaps=false;t.minFilter=THREE.LinearFilter;t.magFilter=THREE.LinearFilter;
+  t.colorSpace=THREE.NoColorSpace;t.needsUpdate=true;return t;
+}
+
+// ---------- scene
+const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setClearColor(0x020205);renderer.outputColorSpace=THREE.LinearSRGBColorSpace;
+document.body.prepend(renderer.domElement);
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(30,1,1,5000);
+const WW=100; // world width of the image
+let D; // data
+let mesh,base,baseMat,mat;
+const CAM0=WW/2/Math.tan(15*Math.PI/180)*1.02; // camera distance that frames image width
+
+const DCL=262e6; // comoving distance of cluster (pc), z=0.06
+const L=Math.log10;
+function depthOf(o){ // world z (toward camera = +)
+  if(o.k==='star'){const d=Math.min(Math.max(o.dpc,30),3e4);return 88-(L(d)-1.5)*14;}  // 30 pc..30 kpc -> 88..39
+  return -(L(o.dpc)-L(DCL))*42;
+}
+function groupOf(o){
+  if(o.k==='star')return 0;
+  if(o.z<0.045)return 1; if(o.z<=0.072)return 2; return 3;
+}
+const BASEZ=-(L(1946e6)-L(DCL))*42;
+
+const vs=`
+attribute vec3 iPos; attribute vec2 iSize; attribute vec4 iUV; attribute vec2 iFlag;
+uniform float uDepth,uCam,uHover; uniform vec4 uShow;
+varying vec2 vUV; varying vec2 vLoc; varying float vEst,vHi,vShow;
+void main(){
+  float z=iPos.z*uDepth;
+  float s=(uCam-z)/uCam;               // keeps the head-on view identical to the photo
+  vec3 p=vec3(iPos.xy*s+position.xy*iSize*s,z);
+  vUV=iUV.xy+uv*iUV.zw; vLoc=position.xy*2.0; vEst=iFlag.y;
+  vHi=float(abs(float(gl_InstanceID)-uHover)<0.5);
+  int g=int(iFlag.x+0.5); vShow=g==0?uShow.x:g==1?uShow.y:g==2?uShow.z:uShow.w;
+  gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.0);
+}`;
+const fs=`
+uniform sampler2D uTex; uniform float uMark;
+varying vec2 vUV; varying vec2 vLoc; varying float vEst,vHi,vShow;
+void main(){
+  if(vShow<0.5) discard;
+  vec3 c=texture2D(uTex,vUV).rgb;
+  float r=length(vLoc);
+  float ring=smoothstep(0.035,0.0,abs(r-0.62));
+  vec3 add=vec3(0.0);
+  if(uMark>0.5&&vEst>0.5) add+=vec3(1.0,0.75,0.45)*ring*0.55;
+  if(vHi>0.5) add+=vec3(0.6,0.85,1.0)*ring*0.9;
+  gl_FragColor=vec4(c+add,1.0);
+}`;
+
+function build(tex,atlas){
+  const objs=D.objs,n=objs.length,k=WW/D.W,AW=D.atlas[0],AH=D.atlas[1];
+  const geo=new THREE.InstancedBufferGeometry();
+  const q=new THREE.PlaneGeometry(1,1);geo.index=q.index;geo.setAttribute('position',q.attributes.position);geo.setAttribute('uv',q.attributes.uv);
+  const P=new Float32Array(n*3),S=new Float32Array(n*2),U=new Float32Array(n*4),F=new Float32Array(n*2);
+  objs.forEach((o,i)=>{
+    const [rx,ry,rw,rh]=o.rect;
+    P[i*3]=(rx+rw/2-D.W/2)*k;P[i*3+1]=-(ry+rh/2-D.H/2)*k;P[i*3+2]=depthOf(o);
+    S[i*2]=rw*k;S[i*2+1]=rh*k;
+    const [ax,ay,aw,ah]=o.uv;U.set([ax/AW,1-(ay+ah)/AH,aw/AW,ah/AH],i*4);
+    F[i*2]=groupOf(o);F[i*2+1]=o.meas?0:1;
+  });
+  geo.setAttribute('iPos',new THREE.InstancedBufferAttribute(P,3));geo.setAttribute('iSize',new THREE.InstancedBufferAttribute(S,2));
+  geo.setAttribute('iUV',new THREE.InstancedBufferAttribute(U,4));geo.setAttribute('iFlag',new THREE.InstancedBufferAttribute(F,2));
+  geo.instanceCount=n;
+  mat=new THREE.ShaderMaterial({vertexShader:vs,fragmentShader:fs,transparent:true,depthTest:false,depthWrite:false,blending:THREE.AdditiveBlending,
+    uniforms:{uTex:{value:atlas},uDepth:{value:1},uCam:{value:CAM0},uHover:{value:-1},uMark:{value:0},uShow:{value:new THREE.Vector4(1,1,1,1)}}});
+  mesh=new THREE.Mesh(geo,mat);mesh.frustumCulled=false;scene.add(mesh);
+  baseMat=new THREE.MeshBasicMaterial({map:tex,blending:THREE.AdditiveBlending,depthTest:false,depthWrite:false,transparent:true});
+  base=new THREE.Mesh(new THREE.PlaneGeometry(WW,WW*D.H/D.W),baseMat);base.renderOrder=-1;scene.add(base);
+  D.pos=P;
+  const c=[0,0,0,0],m=[0,0,0,0];objs.forEach(o=>{const g=groupOf(o);c[g]++;if(o.meas)m[g]++});
+  $('stats').textContent=`${n.toLocaleString()} objects placed: ${c[0]} stars (${m[0]} with direct parallax), ${c[1]} foreground galaxies, ${c[2]} cluster members, ${c[3]} background galaxies/quasars. ${objs.filter(o=>!o.meas).length} have estimated distances.`;
+}
+function disposeAll(){if(mesh){scene.remove(mesh);mesh.geometry.dispose();mat.uniforms.uTex.value.dispose();mat.dispose();}
+  if(base){scene.remove(base);base.geometry.dispose();baseMat.map.dispose();baseMat.dispose();}}
+async function loadSet(id){
+  const s=SETS.find(x=>x.id===id);got=0;$('load').style.display='grid';
+  try{
+    const jb=await fetchBytes(s.path+'objects.json');const d=JSON.parse(await jb.text());
+    const [tex,atlas]=await Promise.all([loadTex(s.path+'base.jpg'),loadTex(s.path+'atlas.jpg')]);
+    disposeAll();D=d;build(tex,atlas);applyUI();
+    $('load').style.display='none';
+  }catch(e){$('load').firstElementChild.textContent='Could not load this resolution: '+e.message;}
+}
+
+// ---------- camera control (limited pivot)
+const V={yaw:0,pitch:0,dist:CAM0,px:0,py:0},T={...V};
+const LIM={yaw:38,pitch:28};
+function clampT(){T.yaw=Math.max(-LIM.yaw,Math.min(LIM.yaw,T.yaw));T.pitch=Math.max(-LIM.pitch,Math.min(LIM.pitch,T.pitch));
+  T.dist=Math.max(CAM0*0.08,Math.min(CAM0*1.4,T.dist));const lim=WW/2;T.px=Math.max(-lim,Math.min(lim,T.px));T.py=Math.max(-lim*.7,Math.min(lim*.7,T.py));}
+const ptrs=new Map();let lastPinch=0,userT=0,mx=-1,my=-1;
+const cv=renderer.domElement;
+cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY,b:e.button,sh:e.shiftKey});userT=performance.now();});
+cv.addEventListener('pointermove',e=>{
+  mx=e.clientX;my=e.clientY;const p=ptrs.get(e.pointerId);if(!p)return;
+  const dx=e.clientX-p.x,dy=e.clientY-p.y;p.x=e.clientX;p.y=e.clientY;userT=performance.now();
+  if(ptrs.size===2){const [a,b]=[...ptrs.values()];const d=Math.hypot(a.x-b.x,a.y-b.y);if(lastPinch)T.dist*=lastPinch/d;lastPinch=d;}
+  else if(p.b===2||p.sh){const f=T.dist/innerHeight*0.55;T.px-=dx*f;T.py+=dy*f;}
+  else{T.yaw-=dx*0.18;T.pitch-=dy*0.18;}
+  clampT();
+});
+const up=e=>{ptrs.delete(e.pointerId);lastPinch=0;};
+cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);cv.addEventListener('pointerleave',()=>{mx=-1;});
+cv.addEventListener('contextmenu',e=>e.preventDefault());
+cv.addEventListener('wheel',e=>{e.preventDefault();T.dist*=Math.exp(e.deltaY*0.0012);clampT();userT=performance.now();},{passive:false});
+cv.addEventListener('dblclick',()=>reset());
+function reset(){Object.assign(T,{yaw:0,pitch:0,dist:CAM0,px:0,py:0});}
+$('reset').addEventListener('click',reset);
+addEventListener('keydown',e=>{if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT')return;
+  const k={ArrowLeft:['yaw',-3],ArrowRight:['yaw',3],ArrowUp:['pitch',-3],ArrowDown:['pitch',3]}[e.key];
+  if(k){T[k[0]]+=k[1];clampT();userT=performance.now();e.preventDefault();}
+  if(e.key==='+'||e.key==='='){T.dist*=0.85;clampT();} if(e.key==='-'){T.dist*=1.18;clampT();} if(e.key==='0')reset();});
+
+// ---------- UI
+function applyUI(){if(!mat)return;mat.uniforms.uDepth.value=+$('depth').value;mat.uniforms.uMark.value=$('mark').checked?1:0;
+  mat.uniforms.uShow.value.set(+$('lStar').checked,+$('lFg').checked,+$('lCl').checked,+$('lBg').checked);
+  base.visible=$('lBase').checked;base.position.z=BASEZ*mat.uniforms.uDepth.value;
+  const s=(CAM0-base.position.z)/CAM0;base.scale.set(s,s,1);}
+['depth','mark','lStar','lFg','lCl','lBg','lBase'].forEach(id=>$(id).addEventListener('input',applyUI));
+$('res').addEventListener('change',e=>{try{localStorage.setItem('a3128res',e.target.value)}catch(_){}loadSet(e.target.value);});
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;if(reduce)$('sway').checked=false;
+
+// ---------- hover picking
+const tip=$('tip');const v3=new THREE.Vector3();
+function fmtDist(o){
+  if(o.k==='star'){const ly=o.dpc*3.2616;return ly<1e4?`${Math.round(ly).toLocaleString()} light-years`:`${(ly/1e3).toFixed(1)} thousand light-years`;}
+  return `z = ${o.z} · light left it ${o.lt<1?Math.round(o.lt*1000)+' million':o.lt.toFixed(2)+' billion'} years ago`;
+}
+function pick(){
+  if(!D||mx<0||ptrs.size){tip.style.display='none';if(mat)mat.uniforms.uHover.value=-1;return;}
+  const dep=mat.uniforms.uDepth.value,show=mat.uniforms.uShow.value.toArray();let best=-1,bd=1e9;
+  const P=D.pos,W=innerWidth,H=innerHeight;
+  for(let i=0;i<D.objs.length;i++){
+    const o=D.objs[i];if(!show[groupOf(o)])continue;
+    const z=P[i*3+2]*dep,s=(CAM0-z)/CAM0;v3.set(P[i*3]*s,P[i*3+1]*s,z).project(camera);
+    const sx=(v3.x+1)/2*W,sy=(1-v3.y)/2*H,d=Math.hypot(sx-mx,sy-my);
+    if(d>250)continue;
+    v3.set(P[i*3]*s+o.r/D.W*WW*0.6*s,P[i*3+1]*s,z).project(camera);
+    const rad=Math.max(8,Math.hypot((v3.x+1)/2*W-sx,(1-v3.y)/2*H-sy));
+    if(d<rad&&d/rad<bd){bd=d/rad;best=i;}
+  }
+  mat.uniforms.uHover.value=best;
+  if(best<0){tip.style.display='none';return;}
+  const o=D.objs[best],kind=o.k==='star'?'Star in our galaxy':o.k==='qso'?'Quasar':['','Foreground galaxy','Abell 3128 cluster galaxy','Background galaxy'][groupOf(o)];
+  tip.innerHTML=`<b>${esc(o.name)}</b>${esc(kind)}<br>${esc(fmtDist(o))}<br><span class="${o.meas?'mea':'est'}">${o.meas?'Measured: ':'Estimated: '}${esc(o.note)}</span>`;
+  tip.style.display='block';const tw=tip.offsetWidth,th=tip.offsetHeight;
+  tip.style.left=Math.min(mx+14,innerWidth-tw-8)+'px';tip.style.top=Math.min(my+14,innerHeight-th-8)+'px';
+}
+
+// ---------- loop
+function resize(){renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;
+  camera.fov=Math.max(30,2*Math.atan(Math.tan(15*Math.PI/180)*(D?D.W/D.H:1.48)/camera.aspect)*180/Math.PI);camera.updateProjectionMatrix();}
+addEventListener('resize',resize);
+let t0=performance.now(),frames=0,lastPick=0;
+function loop(t){
+  requestAnimationFrame(loop);
+  const idle=t-userT>2500&&$('sway').checked;
+  const sy=idle?Math.sin(t/2600)*14:0,sp=idle?Math.sin(t/3700)*6:0;
+  for(const k in V){const tgt=T[k]+(k==='yaw'?sy:k==='pitch'?sp:0);V[k]+=(tgt-V[k])*0.12;}
+  const y=V.yaw*Math.PI/180,p=V.pitch*Math.PI/180;
+  camera.position.set(V.px+V.dist*Math.sin(y)*Math.cos(p),V.py+V.dist*Math.sin(p),V.dist*Math.cos(y)*Math.cos(p));
+  camera.lookAt(V.px,V.py,0);
+  if(t-lastPick>50){pick();lastPick=t;}
+  renderer.render(scene,camera);
+  frames++;if(t-t0>1000){$('fps').textContent=Math.round(frames*1000/(t-t0))+' fps';frames=0;t0=t;}
+}
+resize();loadSet(setId).then(resize);requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
