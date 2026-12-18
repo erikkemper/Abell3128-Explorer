@@ -77,6 +77,36 @@ for L in np.where(own==-1)[0]:
     if best is not None: own[L]=best
 OWN=own[lab]   # per pixel owner at 0.25 scale
 print('foreign segs',(own==-1).sum(),'owned',(own>=0).sum())
+rgb4=np.asarray(orig.resize((lab.shape[1],lab.shape[0]),Image.LANCZOS),dtype=np.float32)
+idx=np.arange(1,lab.max()+1); w=np.clip(res,0,None)
+flux=ndimage.sum(w,lab,idx)+1e-3
+colv=np.log10((rgb4[...,0]+2)/(rgb4[...,2]+2))
+col=ndimage.sum(colv*w,lab,idx)/flux
+mag=-2.5*np.log10(flux)
+# calibrate log z ~ mag, colour on measured galaxies via their centre segment
+X=[];Y=[]
+for i,o in enumerate(objs):
+    if o['k']=='gal' and o['meas']:
+        L=lab[min(int(o['y']*SS),lab.shape[0]-1),min(int(o['x']*SS),lab.shape[1]-1)]
+        if L>0 and own[L]==i: X.append([1,mag[L-1],col[L-1]]); Y.append(np.log10(o['z']))
+X=np.array(X);Y=np.array(Y)
+cf=np.linalg.lstsq(X,Y,rcond=None)[0]; rs=Y-X@cf
+for _ in range(3):
+    k=np.abs(rs)<2.5*np.std(rs); cf=np.linalg.lstsq(X[k],Y[k],rcond=None)[0]; rs=Y-X@cf
+print('calib n',len(Y),'coef',cf.round(3),'scatter dex',np.std(rs[np.abs(rs)<2.5*np.std(rs)]).round(3))
+CALIB=dict(n=int(len(Y)),scatter=float(np.std(rs)))
+nfo=0
+for L in np.where(own==-1)[0]:
+    if L==0: continue
+    a=areas[L-1]
+    if a<5: continue
+    cy,cx=cents[L-1]
+    z=float(np.clip(10**(cf[0]+cf[1]*mag[L-1]+cf[2]*col[L-1]),0.02,3.0))
+    objs.append(dict(k='est',x=cx/SS,y=cy/SS,r=float(np.sqrt(a/np.pi)/SS*1.8+6),z=round(z,3),dpc=Planck18.comoving_distance(z).value*1e6,
+        lt=round(float(Planck18.lookback_time(z).value),3),meas=False))
+    own[L]=len(objs)-1; nfo+=1
+print('estimated objects',nfo)
+OWN=own[lab]
 # ---------- masks & textures at scale S
 W,H=int(W0*S),int(H0*S); img=np.asarray(orig.resize((W,H),Image.LANCZOS),dtype=np.float32)
 Ssum=np.zeros((H,W),np.float32); masks=[]
@@ -93,23 +123,35 @@ for o in objs:
     Ssum[y0c:y1c,x0c:x1c]+=m; masks.append((x0c,y0c,x1c,y1c,m))
 norm=np.maximum(1,Ssum)
 base=img*(1-np.minimum(1,Ssum))[...,None]
-# atlas shelf pack
-AW=2048 if S<=0.3 else 4096; pad=1
+# atlas shelf pack into pages
+AW=AH=2048 if S<=0.3 else 4096; pad=1
 sizes=[(m[4].shape[1],m[4].shape[0]) for m in masks]; order=np.argsort([-h for w,h in sizes])
-pos=[None]*len(objs); cx=cy=sh=0
+pos=[None]*len(objs); pg=0; cx=cy=sh=0
 for i in order:
     w,h=sizes[i]
     if cx+w+pad>AW: cx=0; cy+=sh+pad; sh=0
-    pos[i]=(cx,cy); cx+=w+pad; sh=max(sh,h)
-AH=cy+sh; atlas=np.zeros((AH,AW,3),np.float32)
+    if cy+h>AH: pg+=1; cx=cy=sh=0
+    pos[i]=(pg,cx,cy); cx+=w+pad; sh=max(sh,h)
+pages=[np.zeros((AH,AW,3),np.float32) for _ in range(pg+1)]
 for i,(o,(x0,y0,x1,y1,m)) in enumerate(zip(objs,masks)):
-    ax,ay=pos[i]; w,h=x1-x0,y1-y0
-    atlas[ay:ay+h,ax:ax+w]=img[y0:y1,x0:x1]*(m/norm[y0:y1,x0:x1])[...,None]
+    p_,ax,ay=pos[i]; w,h=x1-x0,y1-y0
+    pages[p_][ay:ay+h,ax:ax+w]=img[y0:y1,x0:x1]*(m/norm[y0:y1,x0:x1])[...,None]
     o['rect']=[x0/S,y0/S,w/S,h/S]          # image px (orig scale)
-    o['uv']=[ax,ay,w,h]
+    o['uv']=[p_,ax,ay,w,h]
     o['x'],o['y'],o['r'],o['dpc']=round(o['x'],1),round(o['y'],1),round(o['r'],1),float('%.4g'%o['dpc'])
     o['rect']=[round(v,1) for v in o['rect']]
-print('atlas',AW,AH,'base',W,H)
-Image.fromarray(np.clip(base,0,255).astype(np.uint8)).save(f'{OUT}/base.jpg',quality=88)
-Image.fromarray(np.clip(atlas,0,255).astype(np.uint8)).save(f'{OUT}/atlas.jpg',quality=90)
-json.dump(dict(W=W0,H=H0,atlas=[AW,AH],scale=S,objs=objs),open(f'{OUT}/objects.json','w'),separators=(',',':'))
+print('atlas pages',len(pages),AW,'base',W,H)
+import glob
+for f in glob.glob(f'{OUT}/*.jpg'): os.remove(f)
+TS=4096; tiles=[]
+for ty in range(0,H,TS):
+    for tx in range(0,W,TS):
+        t=base[ty:ty+TS,tx:tx+TS]; fn=f'base_{ty//TS}_{tx//TS}.jpg'
+        Image.fromarray(np.clip(t,0,255).astype(np.uint8)).save(f'{OUT}/{fn}',quality=88)
+        tiles.append([fn,tx/S,ty/S,t.shape[1]/S,t.shape[0]/S])
+for k,pgi in enumerate(pages): Image.fromarray(np.clip(pgi,0,255).astype(np.uint8)).save(f'{OUT}/atlas_{k}.jpg',quality=90)
+for o in objs:
+    if o['k']=='est':
+        for key in ('meas',): o.pop(key,None)
+        o['dpc']=float('%.4g'%o['dpc'])
+json.dump(dict(W=W0,H=H0,page=AW,pages=len(pages),tiles=tiles,scale=S,calib=CALIB,objs=objs),open(f'{OUT}/objects.json','w'),separators=(',',':'))

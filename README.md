@@ -16,7 +16,11 @@ Drag to tilt, scroll or pinch to zoom, right-drag or shift-drag to pan, double-c
 - Star distances: ESA Gaia DR3 parallaxes; Bailer-Jones et al. (2021) distance estimates
 - Rendering: three.js r160 (MIT license)
 
-Depth is on a compressed log scale. Galaxies without a redshift stay on a back plane at an assumed z = 0.5.
+Depth is on a compressed log scale. About 1,400 objects have measured distances (Gaia parallaxes, spectroscopic redshifts).
+The ~7,500 galaxies without a redshift are placed at a rough estimate from their brightness and colour in this image,
+calibrated against the measured galaxies (typical error ±60% or more). The tooltip says which kind each object is.
+
+Three resolutions are included: low (~2.6 MB download), medium (~5 MB) and full 7,750 px (~13 MB, heavy on GPU memory).
 
 ## Rebuilding the data
 `pipeline/` holds the Python scripts that produced the textures and object list: Gaia star matching to pin the image to the sky (`detect.py`, `refine.py`, `affine.npy`), NED redshift download (`ned.sh`, `combine.py`), Gaia stars in the field (`gaia_in.py`), and the cutout/depth builder (`build.py <scale> <outdir>`). They expect the NASA image and catalog files in `dl/` and `data/` folders, which are not included here.
